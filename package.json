@@ -1,13 +1,19 @@
 {
   "name": "greenloop",
-  "displayName": "Greenloop",
-  "description": "The loop that runs until green. Cross-app fleet static checks in the Problems panel (free, no model), plus AI-backed audit/fix delegated to Claude, Copilot, or OpenAI.",
+  "displayName": "Greenloop — Cross-App Code Audit (Selran)",
+  "description": "From Selran — the loop that runs until green. Free cross-app fleet checks in the Problems panel, plus AI-backed deep audit via Claude (Copilot/OpenAI experimental). Personal, non-commercial use.",
   "version": "0.1.0",
   "publisher": "selran",
+  "author": { "name": "Selran — Aidin Eslampour", "email": "aidin.eslampour@selran.ai" },
   "license": "SEE LICENSE IN LICENSE",
+  "icon": "icon.png",
+  "galleryBanner": { "color": "#0E1726", "theme": "dark" },
+  "repository": { "type": "git", "url": "https://github.com/apourmd941/greenloop-vscode.git" },
+  "bugs": { "url": "https://github.com/apourmd941/greenloop-vscode/issues" },
+  "homepage": "https://github.com/apourmd941/greenloop-vscode#readme",
   "engines": { "vscode": "^1.90.0" },
   "categories": ["Linters", "Testing", "Other"],
-  "keywords": ["audit", "code-review", "fleet", "claude", "greenloop"],
+  "keywords": ["audit", "code-review", "cross-app", "fleet", "claude", "copilot", "selran", "static-analysis"],
   "activationEvents": [],
   "main": "./out/extension.js",
   "contributes": {
@@ -24,11 +30,11 @@
           "enum": ["claude", "vscode-lm", "openai"],
           "enumDescriptions": [
             "Claude (real engine: shells to the `claude` CLI / greenloop plugin — full methodology)",
-            "VS Code Language Model API — use Copilot or any model you have in VS Code (EXPERIMENTAL: generic loop, not the Claude-tuned engine)",
-            "OpenAI API with your key (EXPERIMENTAL: generic loop, not the Claude-tuned engine)"
+            "VS Code Language Model API — use Copilot or any model you have in VS Code (EXPERIMENTAL: generic triage, not the Claude-tuned engine)",
+            "OpenAI API with your key (EXPERIMENTAL: generic triage, not the Claude-tuned engine)"
           ],
           "default": "claude",
-          "description": "Backend for the AI-backed audit. Only `claude` runs greenloop's actual methodology; the others run a generic port and results will differ."
+          "description": "Backend for the AI-backed audit. Only `claude` runs greenloop's actual methodology; the others triage findings and results will differ."
         },
         "greenloop.pythonPath": {
           "type": "string",

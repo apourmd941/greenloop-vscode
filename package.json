@@ -1,0 +1,61 @@
+{
+  "name": "greenloop",
+  "displayName": "Greenloop",
+  "description": "The loop that runs until green. Cross-app fleet static checks in the Problems panel (free, no model), plus AI-backed audit/fix delegated to Claude, Copilot, or OpenAI.",
+  "version": "0.1.0",
+  "publisher": "selran",
+  "license": "SEE LICENSE IN LICENSE",
+  "engines": { "vscode": "^1.90.0" },
+  "categories": ["Linters", "Testing", "Other"],
+  "keywords": ["audit", "code-review", "fleet", "claude", "greenloop"],
+  "activationEvents": [],
+  "main": "./out/extension.js",
+  "contributes": {
+    "commands": [
+      { "command": "greenloop.fleetStaticCheck", "title": "Greenloop: Fleet Static Check (free, no model)" },
+      { "command": "greenloop.auditRepo", "title": "Greenloop: Audit This Repo (AI)" },
+      { "command": "greenloop.showReport", "title": "Greenloop: Open Fleet Report" }
+    ],
+    "configuration": {
+      "title": "Greenloop",
+      "properties": {
+        "greenloop.provider": {
+          "type": "string",
+          "enum": ["claude", "vscode-lm", "openai"],
+          "enumDescriptions": [
+            "Claude (real engine: shells to the `claude` CLI / greenloop plugin — full methodology)",
+            "VS Code Language Model API — use Copilot or any model you have in VS Code (EXPERIMENTAL: generic loop, not the Claude-tuned engine)",
+            "OpenAI API with your key (EXPERIMENTAL: generic loop, not the Claude-tuned engine)"
+          ],
+          "default": "claude",
+          "description": "Backend for the AI-backed audit. Only `claude` runs greenloop's actual methodology; the others run a generic port and results will differ."
+        },
+        "greenloop.pythonPath": {
+          "type": "string",
+          "default": "python3",
+          "description": "Python 3 interpreter used to run the bundled fleet static checks."
+        },
+        "greenloop.root": {
+          "type": "string",
+          "default": "",
+          "description": "Fleet root to scan (folder of apps). Empty = the first workspace folder."
+        },
+        "greenloop.openaiModel": {
+          "type": "string",
+          "default": "gpt-4o",
+          "description": "Model id for the experimental OpenAI provider."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "./sync-python.sh && npm run compile",
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@types/vscode": "^1.90.0",
+    "typescript": "^5.4.0"
+  }
+}

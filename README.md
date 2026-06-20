@@ -97,6 +97,18 @@ compliance, operational readiness, test coverage, and diagnosability.**
 - **Python 3** on PATH (for the free static layer) — override with `greenloop.pythonPath`.
 - For the AI deep audit: **Claude Code** (`claude` on PATH).
 
+## Develop & release (maintainer)
+
+```
+npm install && npm run compile      # then F5 in VS Code to run the Extension Dev Host
+```
+
+Releases are automated: push a tag matching `package.json` (e.g. `v0.1.0`) and the **Release**
+GitHub Action builds the `.vsix`, attaches it to a GitHub Release, and — once the `VSCE_PAT`
+repo secret is set — publishes to the VS Code Marketplace. One-time: create the `selran`
+publisher, generate an Azure DevOps PAT (scope *Marketplace → Manage*), add it as the `VSCE_PAT`
+secret. See `.github/workflows/release.yml`.
+
 ## License — personal, non-commercial
 
 Greenloop is released under the **Selran Personal Use License v1.0** (see `LICENSE`). You may

@@ -1,0 +1,56 @@
+name: Release
+
+# Push a tag like `v0.1.0` (matching package.json's version) to publish to the
+# VS Code Marketplace and attach the .vsix to a GitHub Release.
+#
+# One-time setup by the maintainer:
+#   1. Create the `selran` publisher at https://marketplace.visualstudio.com/manage
+#   2. Make an Azure DevOps PAT (scope: Marketplace → Manage)
+#   3. Add it as a repo secret named VSCE_PAT  (Settings → Secrets and variables → Actions)
+# Then:  npm version patch  &&  git push --follow-tags   (or tag manually)
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: write          # create the GitHub Release
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+
+      - name: Guard — tag must match package.json version
+        run: |
+          PKG="v$(node -p "require('./package.json').version")"
+          if [ "$PKG" != "${GITHUB_REF_NAME}" ]; then
+            echo "::error::tag ${GITHUB_REF_NAME} != package.json ${PKG} — bump package.json or fix the tag"; exit 1
+          fi
+
+      - name: Package
+        run: npx --yes @vscode/vsce package --out "greenloop-${GITHUB_REF_NAME}.vsix"
+
+      - name: Publish to VS Code Marketplace
+        if: ${{ env.VSCE_PAT != '' }}
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+        run: npx --yes @vscode/vsce publish --packagePath "greenloop-${GITHUB_REF_NAME}.vsix" --pat "$VSCE_PAT"
+
+      - name: Note if VSCE_PAT is missing
+        if: ${{ env.VSCE_PAT == '' }}
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+        run: echo "::warning::VSCE_PAT secret not set — built the .vsix and made a Release, but did NOT publish to the Marketplace. Add the secret to enable auto-publish."
+
+      - name: GitHub Release (attach the .vsix)
+        uses: softprops/action-gh-release@v2
+        with:
+          files: "greenloop-${{ github.ref_name }}.vsix"
+          generate_release_notes: true

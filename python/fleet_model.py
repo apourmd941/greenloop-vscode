@@ -62,6 +62,21 @@ def parse_semver(v) -> tuple[int, int, int] | None:
     return (int(m.group(1)), int(m.group(2) or 0), int(m.group(3) or 0))
 
 
+_PARTIAL_RE = re.compile(r"^\s*(\d+)(?:\.(\d+))?(?:\.(\d+))?")
+
+
+def _semver_partial(s) -> tuple[int, int | None, int | None] | None:
+    """Parse a possibly-PARTIAL version ('1', '1.2', '1.2.3') from the start of a
+    range token, preserving which components were OMITTED (None) — caret/tilde
+    semantics depend on it (e.g. '~1' = 1.x, but '~1.0' = 1.0.x)."""
+    mt = _PARTIAL_RE.match(str(s))
+    if not mt:
+        return None
+    return (int(mt.group(1)),
+            int(mt.group(2)) if mt.group(2) is not None else None,
+            int(mt.group(3)) if mt.group(3) is not None else None)
+
+
 def _cmp(a: tuple[int, int, int], b: tuple[int, int, int]) -> int:
     return (a > b) - (a < b)
 
@@ -96,25 +111,37 @@ def version_satisfies(version, rng) -> bool | None:
     if any(c in r for c in ("x", "X")) and not r[0] in "^~<>=":
         return _wild(r)
     if r.startswith("^"):
-        base = parse_semver(r[1:])
+        base = _semver_partial(r[1:])
         if base is None:
             return None
-        if base[0] > 0:
-            return ver[0] == base[0] and _cmp(ver, base) >= 0
-        if base[1] > 0:
-            return ver[0] == 0 and ver[1] == base[1] and _cmp(ver, base) >= 0
-        return ver == base
+        maj, minr, pat = base
+        lo = (maj, minr or 0, pat or 0)
+        if maj > 0:                     # ^1, ^1.2, ^1.2.3  → <(maj+1).0.0
+            hi = (maj + 1, 0, 0)
+        elif minr is None:              # ^0               → <1.0.0  (0.x.x)
+            hi = (1, 0, 0)
+        elif minr > 0:                  # ^0.m[.p]         → <0.(m+1).0
+            hi = (0, minr + 1, 0)
+        elif pat is None:               # ^0.0             → <0.1.0
+            hi = (0, 1, 0)
+        else:                           # ^0.0.p           → exactly 0.0.p
+            hi = (0, 0, pat + 1)
+        return _cmp(ver, lo) >= 0 and _cmp(ver, hi) < 0
     if r.startswith("~"):
-        base = parse_semver(r[1:])
+        base = _semver_partial(r[1:])
         if base is None:
             return None
-        return ver[0] == base[0] and ver[1] == base[1] and ver[2] >= base[2]
+        maj, minr, pat = base
+        lo = (maj, minr or 0, pat or 0)
+        # '~1' allows the whole 1.x line; '~1.2'/'~1.2.3' allow only 1.2.x
+        hi = (maj + 1, 0, 0) if minr is None else (maj, minr + 1, 0)
+        return _cmp(ver, lo) >= 0 and _cmp(ver, hi) < 0
     if any(op in r for op in (">", "<", "=")):
         ok = True
         for clause in re.split(r"[,\s]+", r.strip()):
             if not clause:
                 continue
-            m = re.match(r"^(>=|<=|>|<|=|==)?\s*(.+)$", clause)
+            m = re.match(r"^(>=|<=|==|>|<|=)?\s*(.+)$", clause)
             if not m:
                 return None
             op, val = m.group(1) or "=", m.group(2)

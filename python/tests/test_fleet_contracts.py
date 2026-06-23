@@ -94,5 +94,57 @@ class ManifestMissingTest(unittest.TestCase):
             self.assertIn("manifest-missing", _kinds(findings))
 
 
+class VersionSkewScopeTest(unittest.TestCase):
+    def test_event_edge_does_not_emit_app_version_skew(self):
+        # publisher APP version (1.0.0) does NOT satisfy ^2.0.0, but the EVENT version
+        # (2.1.0) DOES — the seam is clean. The old code spuriously emitted version-skew.
+        findings = _check(
+            {"id": "pub", "repo_path": "/pub",
+             "provides": {"version": "1.0.0", "events": [{"topic": "order.created", "version": "2.1.0"}]}},
+            {"id": "sub", "repo_path": "/sub",
+             "consumes_events": [{"from": "pub", "topic": "order.created", "range": "^2.0.0"}]},
+        )
+        k = _kinds(findings)
+        self.assertNotIn("version-skew", k)
+        self.assertNotIn("event-schema", k)
+        self.assertNotIn("event-version-unverifiable", k)
+
+    def test_orchestrator_disagreement_is_single_finding(self):
+        # an orchestrator version disagreement must be reported once (kind=orchestrator),
+        # not also as a duplicate version-skew.
+        findings = _check(
+            {"id": "orchestrator", "repo_path": "/o", "provides": {"version": "3.0.0"}},
+            {"id": "app1", "repo_path": "/a", "egress": "orchestrator", "orchestrator": {"version": "^2.0.0"}},
+        )
+        k = _kinds(findings)
+        self.assertIn("orchestrator", k)
+        self.assertNotIn("version-skew", k)
+
+    def test_api_edge_with_no_producer_version_is_unverifiable_not_silent(self):
+        findings = _check(
+            {"id": "api", "repo_path": "/api"},  # declares no provides.version
+            {"id": "web", "repo_path": "/web", "consumes": [{"id": "api", "kind": "api", "range": "^1.0.0"}]},
+        )
+        self.assertIn("version-unverifiable", _kinds(findings))
+
+
+class SharedDbTest(unittest.TestCase):
+    def test_one_sharer_omitting_schema_version_is_unverifiable(self):
+        findings = _check(
+            {"id": "a", "repo_path": "/a", "db": {"name": "main", "schema_version": "1"}},
+            {"id": "b", "repo_path": "/b", "db": {"name": "main"}},  # omits schema_version
+        )
+        self.assertIn("shared-db-unverifiable", _kinds(findings))
+
+    def test_agreeing_sharers_are_clean(self):
+        findings = _check(
+            {"id": "a", "repo_path": "/a", "db": {"name": "main", "schema_version": "1"}},
+            {"id": "b", "repo_path": "/b", "db": {"name": "main", "schema_version": "1"}},
+        )
+        k = _kinds(findings)
+        self.assertNotIn("shared-db", k)
+        self.assertNotIn("shared-db-unverifiable", k)
+
+
 if __name__ == "__main__":
     unittest.main()

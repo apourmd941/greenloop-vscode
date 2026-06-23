@@ -16,8 +16,8 @@ cannot, never guesses a pass):
   - wiring / ports    — consumer's target endpoint/port ≠ producer's binding; reserved
                         16xxx ports; orchestrator port disagreement
   - dangling edge     — target isn't a discovered app (typo/rename/external)
-  - orchestrator      — non-local app doesn't route through the orchestrator / client
-                        version disagrees with the orchestrator's
+  - orchestrator      — an app's orchestrator-client version disagrees with the
+                        orchestrator's declared version
   - shared-DB drift   — apps sharing a database disagree on schema_version
   - name-only edges   — declared dep with NO contract (range+surface absent): the
                         seam is unverifiable; surfaced (aggregated) as incompleteness
@@ -136,9 +136,13 @@ def check(apps: list[dict]) -> list[dict]:
         if e["kind"] == "dep" and not e.get("range") and not e.get("surface"):
             name_only.append(f"{frm}→{to}")
 
-        # version skew / drift
+        # version skew / drift — ONLY for app-version edges (api/dep). An EVENT edge's
+        # range is an event-SCHEMA version (checked in the event block below) and an
+        # ORCHESTRATOR edge's range is the orchestrator-client version (checked in its
+        # own block); comparing either against the producer's app `provides.version`
+        # is a category error that yields spurious skew + double-report findings.
         rng, pv = e.get("range"), (target.get("provides") or {}).get("version")
-        if rng:
+        if rng and e["kind"] in ("api", "dep"):
             sat = fm.version_satisfies(pv, rng)
             if sat is False:
                 findings.append(fm.edge_finding(
@@ -148,7 +152,14 @@ def check(apps: list[dict]) -> list[dict]:
                     detail=f"Producer '{to}' version {pv} does not satisfy consumer '{frm}' "
                            f"range '{rng}'. Either the producer made an incompatible change or "
                            f"the consumer's pin is stale — fix as a coordinated change-set."))
-            elif sat is None and pv:
+            elif pv is None:
+                findings.append(fm.edge_finding(
+                    severity="low", kind="version-unverifiable", frm=frm, to=to, owner_repo=to,
+                    title=f"Cannot verify {frm}→{to} version: {to} declares no provides.version (consumer pins '{rng}')",
+                    detail="The consumer pins a version range but the producer declares no version, "
+                           "so the seam can't be verified — declare provides.version on the producer. "
+                           "(Greenloop flags the unverifiable seam rather than guessing a pass.)"))
+            elif sat is None:
                 findings.append(fm.edge_finding(
                     severity="low", kind="version-unverifiable", frm=frm, to=to, owner_repo=frm,
                     title=f"Cannot verify {frm}→{to} version (range '{rng}' vs '{pv}')",
@@ -256,14 +267,27 @@ def check(apps: list[dict]) -> list[dict]:
         if a.get("db") and a["db"].get("name"):
             db_apps[a["db"]["name"]].append(a)
     for name, group in db_apps.items():
+        if len(group) < 2:
+            continue
         vers = {str(g["db"].get("schema_version")) for g in group if g["db"].get("schema_version") is not None}
-        if len(group) >= 2 and len(vers) >= 2:
+        missing = sorted(g["id"] for g in group if g["db"].get("schema_version") is None)
+        if len(vers) >= 2:
             findings.append(fm.edge_finding(
                 severity="medium", kind="shared-db", component=name,
                 affected=[g["id"] for g in group], owner_repo=group[0]["id"],
                 title=f"apps sharing database '{name}' disagree on schema_version ({sorted(vers)})",
                 detail="A shared database with divergent schema_version means at least one app "
                        "reads/writes against the wrong shape. Reconcile + migrate in lockstep."))
+        elif missing and vers:
+            # some sharers declare a schema_version, others omit it → agreement is
+            # UNVERIFIABLE; flag it rather than silently treating the seam as a pass.
+            findings.append(fm.edge_finding(
+                severity="low", kind="shared-db-unverifiable", component=name,
+                affected=[g["id"] for g in group], owner_repo=group[0]["id"],
+                title=f"apps sharing database '{name}' can't be schema-checked: {missing} declare no schema_version",
+                detail="At least one app sharing this database omits db.schema_version while others "
+                       "declare one, so schema agreement across the shared DB can't be verified. "
+                       "Declare db.schema_version on every sharer."))
 
     # manifest schema validation — catch the selran-app.json defects that make an app
     # misbehave or VANISH from discovery (missing id, bad egress enum, typo'd field,
@@ -305,7 +329,11 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--generated", default="")
     args = ap.parse_args(argv)
 
-    apps = fm.load_manifest(args.manifest)
+    try:
+        apps = fm.load_manifest(args.manifest)
+    except (OSError, ValueError, json.JSONDecodeError) as e:
+        print(f"error: cannot load manifest {args.manifest}: {e}", file=sys.stderr)
+        return 2
     findings = check(apps)
     conf = fm.graph_confidence(apps)
     generated = args.generated or _dt.datetime.now().isoformat(timespec="seconds")

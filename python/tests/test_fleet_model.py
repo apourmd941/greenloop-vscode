@@ -73,5 +73,66 @@ class FindCyclesTest(unittest.TestCase):
         self.assertIn({"a", "b"}, [set(c) for c in cycles])
 
 
+class VersionSatisfiesTest(unittest.TestCase):
+    def sat(self, v, r):
+        return fm.version_satisfies(v, r)
+
+    def test_caret_full(self):
+        self.assertTrue(self.sat("1.5.0", "^1.2.3"))
+        self.assertTrue(self.sat("1.2.3", "^1.2.3"))
+        self.assertFalse(self.sat("2.0.0", "^1.2.3"))
+        self.assertFalse(self.sat("1.2.2", "^1.2.3"))
+
+    def test_caret_omitted_minor_zero_major(self):
+        # ^0 means 0.x.x (<1.0.0) — the old code only matched 0.0.0
+        self.assertTrue(self.sat("0.5.0", "^0"))
+        self.assertFalse(self.sat("1.0.0", "^0"))
+        # ^0.2 means >=0.2.0 <0.3.0
+        self.assertTrue(self.sat("0.2.9", "^0.2"))
+        self.assertFalse(self.sat("0.3.0", "^0.2"))
+        # ^0.0.3 means exactly 0.0.3
+        self.assertTrue(self.sat("0.0.3", "^0.0.3"))
+        self.assertFalse(self.sat("0.0.4", "^0.0.3"))
+
+    def test_caret_omitted_minor_nonzero_major(self):
+        # ^1 means 1.x.x (<2.0.0) — the old code collapsed to 1.0.0
+        self.assertTrue(self.sat("1.9.9", "^1"))
+        self.assertFalse(self.sat("2.0.0", "^1"))
+        # ^1.2 means >=1.2.0 <2.0.0
+        self.assertTrue(self.sat("1.9.0", "^1.2"))
+        self.assertFalse(self.sat("2.0.0", "^1.2"))
+
+    def test_tilde_omitted_components(self):
+        # ~1 means 1.x.x (<2.0.0) — the old code required minor==0
+        self.assertTrue(self.sat("1.5.0", "~1"))
+        self.assertFalse(self.sat("2.0.0", "~1"))
+        # ~0 means 0.x.x (<1.0.0)
+        self.assertTrue(self.sat("0.7.0", "~0"))
+        self.assertFalse(self.sat("1.0.0", "~0"))
+
+    def test_tilde_full(self):
+        # ~1.2.3 means >=1.2.3 <1.3.0
+        self.assertTrue(self.sat("1.2.9", "~1.2.3"))
+        self.assertFalse(self.sat("1.3.0", "~1.2.3"))
+        self.assertFalse(self.sat("1.2.2", "~1.2.3"))
+
+    def test_equality_double_equals(self):
+        # '==' must not be mis-parsed as '=' + a leading-'=' version (which → None)
+        self.assertTrue(self.sat("1.2.3", "==1.2.3"))
+        self.assertFalse(self.sat("1.2.4", "==1.2.3"))
+        self.assertTrue(self.sat("1.2.3", "=1.2.3"))
+
+    def test_comparator_conjunction_and_wildcards(self):
+        self.assertTrue(self.sat("1.5.0", ">=1.0.0 <2.0.0"))
+        self.assertFalse(self.sat("2.0.0", ">=1.0.0 <2.0.0"))
+        self.assertTrue(self.sat("1.4.2", "1.x"))
+        self.assertFalse(self.sat("2.0.0", "1.x"))
+
+    def test_unparseable_is_none_not_false(self):
+        self.assertIsNone(self.sat(None, "^1.0.0"))
+        self.assertIsNone(self.sat("main-abc123", "^1.0.0"))
+        self.assertTrue(self.sat("1.0.0", "*"))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -16,6 +16,12 @@
   "keywords": ["audit", "code-review", "cross-app", "fleet", "claude", "copilot", "selran", "static-analysis"],
   "activationEvents": [],
   "main": "./out/extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Greenloop runs the bundled Python checks (and, for the AI audit, the `claude` CLI) against the workspace. In an untrusted workspace the interpreter/CLI path settings cannot be overridden by workspace settings."
+    }
+  },
   "contributes": {
     "commands": [
       { "command": "greenloop.fleetStaticCheck", "title": "Greenloop: Fleet Static Check (free, no model)" },
@@ -39,7 +45,8 @@
         "greenloop.pythonPath": {
           "type": "string",
           "default": "python3",
-          "description": "Python 3 interpreter used to run the bundled fleet static checks."
+          "scope": "machine-overridable",
+          "description": "Python 3 interpreter used to run the bundled fleet static checks. Machine-scoped: a workspace's .vscode/settings.json cannot set this, so opening a malicious folder cannot redirect it to an arbitrary executable."
         },
         "greenloop.root": {
           "type": "string",

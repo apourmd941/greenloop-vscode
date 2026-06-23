@@ -16,6 +16,12 @@ jobs:
           node-version: 20
           cache: npm
       - run: npm ci
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Test (compile + node:test + python unittest)
+        run: npm test
       - name: Typecheck
         run: npx tsc --noEmit -p ./
       - name: Package (verifies the .vsix builds)

@@ -113,9 +113,12 @@ def _health_ok(app: dict, *, timeout: float) -> bool:
             if status and status < 500:
                 return True
         elif health.get("cmd"):
-            if subprocess.run(health["cmd"], shell=True, cwd=app["repo_path"],  # noqa: S602
-                              capture_output=True).returncode == 0:
-                return True
+            try:
+                if subprocess.run(health["cmd"], shell=True, cwd=app["repo_path"],  # noqa: S602
+                                  capture_output=True, timeout=10).returncode == 0:
+                    return True
+            except subprocess.TimeoutExpired:
+                pass  # a hung health command is "not healthy yet" — keep polling to the deadline
         else:
             # no health declared — give the process a moment; treat as up if it didn't die
             time.sleep(2)
@@ -154,8 +157,13 @@ def _probe_edge(edge: dict, producer: dict, consumer: dict, *, timeout: float,
             probe = c["probe"]
             break
     if isinstance(probe, dict) and probe.get("cmd"):
-        cp = subprocess.run(probe["cmd"], shell=True, cwd=consumer["repo_path"],  # noqa: S602
-                            capture_output=True, text=True, timeout=timeout, env={**os.environ, "CORRELATION_ID": corr_id})
+        try:
+            cp = subprocess.run(probe["cmd"], shell=True, cwd=consumer["repo_path"],  # noqa: S602
+                                capture_output=True, text=True, timeout=timeout,
+                                env={**os.environ, "CORRELATION_ID": corr_id})
+        except subprocess.TimeoutExpired:
+            # one slow probe must not crash the whole integration run
+            return {"seam": seam, "ok": None, "kind": "cmd", "detail": f"probe timed out after {timeout}s"}
         return {"seam": seam, "ok": cp.returncode == 0, "kind": "cmd",
                 "detail": (cp.stderr or cp.stdout).strip()[:200] or f"exit {cp.returncode}"}
 

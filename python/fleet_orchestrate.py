@@ -114,7 +114,13 @@ def main(argv: list[str]) -> int:
         print("  (skipping per-repo audit sweep — static pass only; add --audit to run the deep audit)", file=sys.stderr)
 
     # 4. static cross-seam + manifest checks — ALWAYS (this is the fix: never skipped)
-    _step("contracts", "fleet_contracts.py", "--manifest", manifest, "--out-dir", out)
+    rc_contracts = _step("contracts", "fleet_contracts.py", "--manifest", manifest, "--out-dir", out)
+    if rc_contracts != 0 or not (out / "fleet-contracts.json").exists():
+        # A crashed/failed contracts step must NOT silently downgrade the verdict to
+        # "cross-app contracts UNVERIFIED" — that is the whole value of the fleet run.
+        print("error: contract check failed or produced no fleet-contracts.json "
+              f"(exit {rc_contracts}); refusing to roll up an untrustworthy verdict.", file=sys.stderr)
+        return 2
 
     # 5. live integration (optional)
     if args.integration != "none":

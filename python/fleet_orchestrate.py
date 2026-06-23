@@ -71,6 +71,19 @@ def main(argv: list[str]) -> int:
 
     out = Path(args.out_dir).expanduser()
     out.mkdir(parents=True, exist_ok=True)
+
+    # Clear stale per-round derived artifacts up front. The output dir is reused
+    # across runs (in the extension it's persistent globalStorage), so without this
+    # a static pass inherits a prior run's fleet-integration.json — and the roll-up
+    # ingests it, falsely reporting old integration findings + verification_level=
+    # integration. These four are ALWAYS regenerated below (integration only when
+    # requested); the manifest/spec are not touched.
+    for stale in ("fleet-contracts.json", "fleet-integration.json", "fleet-status.json", "AUDIT_FLEET.md"):
+        try:
+            (out / stale).unlink()
+        except FileNotFoundError:
+            pass
+
     manifest = Path(args.manifest).expanduser() if args.manifest else out / "fleet-manifest.json"
 
     # 1. discover (unless reusing a manifest)

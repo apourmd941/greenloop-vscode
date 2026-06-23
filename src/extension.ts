@@ -2,8 +2,9 @@
 import * as vscode from "vscode";
 import * as path from "path";
 import * as fs from "fs";
-import { runStaticCheck, publishStaticDiagnostics, publishAuditDiagnostics, output } from "./fleet";
+import { runStaticCheck, publishStaticDiagnostics, publishAuditDiagnostics, readAuditStatus, output } from "./fleet";
 import { getProvider, runClaudeEngineAudit } from "./providers";
+import { summarizeAuditStatus, auditCompletionMessage } from "./diagnostics_logic";
 
 let staticDc: vscode.DiagnosticCollection;
 let auditDc: vscode.DiagnosticCollection;
@@ -67,7 +68,17 @@ async function auditRepo(ctx: vscode.ExtensionContext): Promise<void> {
         return;
       }
       const n = await publishAuditDiagnostics(ctx, auditDc, repo);
-      vscode.window.showInformationMessage(`Greenloop: audit complete — ${n} finding(s) in Problems.`);
+      // Cross-check the rendered count against status.json so a malformed/partial
+      // audit output (open findings but no usable findings_list) can't be reported
+      // as a clean "0 findings" — status.json never lies; the panel might be empty.
+      const summary = summarizeAuditStatus(readAuditStatus(repo));
+      const msg = auditCompletionMessage(path.basename(repo), n, summary);
+      if (msg.mismatch) {
+        vscode.window.showWarningMessage(msg.text);
+        output().show(true);
+      } else {
+        vscode.window.showInformationMessage(msg.text);
+      }
     }
   );
 }

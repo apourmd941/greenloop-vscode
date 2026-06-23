@@ -18,13 +18,18 @@ export function chooseAnchorFile(
   fallbackId: string | undefined,
   exists: (p: string) => boolean = (p) => fs.existsSync(p),
 ): string | undefined {
-  const manifests = [
-    ownerId ? idToManifest.get(ownerId) : undefined,
-    fallbackId ? idToManifest.get(fallbackId) : undefined,
-  ].filter((p): p is string => !!p);
-  for (const m of manifests) if (exists(m)) return m;
-  const repo = ownerId ? idToRepo.get(ownerId) : undefined; // manifest absent → anchor to the repo folder
-  if (repo && exists(repo)) return repo;
+  if (ownerId) {
+    const m = idToManifest.get(ownerId);
+    if (m && exists(m)) return m;               // 1. the owner's own manifest
+    const repo = idToRepo.get(ownerId);
+    if (repo && exists(repo)) return repo;      // 2. manifest absent → the owner's repo FOLDER
+    return undefined;                           //    never mis-anchor a known owner onto another app
+  }
+  // 3. only when the owner is unknown, fall back to the first app's manifest
+  if (fallbackId) {
+    const fm = idToManifest.get(fallbackId);
+    if (fm && exists(fm)) return fm;
+  }
   return undefined;
 }
 
@@ -40,9 +45,19 @@ export interface AuditStatusSummary {
  *  of missing/garbage fields (a malformed status is exactly what we must catch). */
 export function summarizeAuditStatus(raw: unknown): AuditStatusSummary {
   const obj = (raw && typeof raw === "object") ? (raw as Record<string, unknown>) : {};
-  const open = (obj.open && typeof obj.open === "object") ? (obj.open as Record<string, unknown>) : {};
+  // Tolerate both the canonical top-level shape ({open, findings_list}) and the
+  // nested {findings: {open, list}} / top-level `findings` array variants that
+  // greenloop's own rollup accepts — otherwise a valid status reads as 0 open.
+  const fField = obj.findings;
+  const fObj = (fField && typeof fField === "object" && !Array.isArray(fField)) ? (fField as Record<string, unknown>) : {};
+  const open = (obj.open && typeof obj.open === "object") ? (obj.open as Record<string, unknown>)
+    : (fObj.open && typeof fObj.open === "object") ? (fObj.open as Record<string, unknown>)
+      : {};
   const num = (v: unknown): number => (typeof v === "number" && isFinite(v) ? v : 0);
-  const list = Array.isArray(obj.findings_list) ? (obj.findings_list as unknown[]) : undefined;
+  const list = Array.isArray(obj.findings_list) ? (obj.findings_list as unknown[])
+    : Array.isArray(fField) ? (fField as unknown[])
+      : Array.isArray(fObj.list) ? (fObj.list as unknown[])
+        : undefined;
   const oc = num(open.critical), oh = num(open.high), om = num(open.medium), ol = num(open.low), oi = num(open.info);
   return {
     hasFindingsList: list !== undefined,
@@ -73,11 +88,15 @@ export function auditCompletionMessage(
       mismatch: true,
     };
   }
-  const underReported = (s.openTotal > 0) && (renderedCount === 0 || !s.hasFindingsList);
+  // Flag ANY under-render, not just zero: if status.json reports N open findings but
+  // fewer than N reached the Problems panel (no findings_list, or locationless entries
+  // dropped during SARIF conversion), the result is incomplete — never a clean "green".
+  const underReported = s.openTotal > 0 && renderedCount < s.openTotal;
   if (underReported) {
     return {
-      text: `Greenloop: ${repoName} — status.json reports ${s.openCritical} critical / ${s.openHigh} high open, ` +
-        `but only ${renderedCount} could be shown` + (s.hasFindingsList ? "" : " (no findings_list emitted)") +
+      text: `Greenloop: ${repoName} — status.json reports ${s.openCritical} critical / ${s.openHigh} high open ` +
+        `(${s.openTotal} total), but only ${renderedCount} reached Problems` +
+        (s.hasFindingsList ? "" : " (no findings_list emitted)") +
         `. The audit output is incomplete — do NOT treat this as clean.`,
       mismatch: true,
     };

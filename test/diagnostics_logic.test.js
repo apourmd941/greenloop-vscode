@@ -71,3 +71,47 @@ test("auditCompletionMessage: counts match → no mismatch", () => {
 test("auditCompletionMessage: no status at all → flagged unverified", () => {
   assert.strictEqual(auditCompletionMessage("repo", 0, undefined).mismatch, true);
 });
+
+// ---- regression: round-2 audit findings ----
+
+test("chooseAnchorFile: a KNOWN owner with a missing manifest does NOT mis-anchor onto another app", () => {
+  const man = new Map([["ghost", "/ghost/selran-app.json"], ["api", "/api/selran-app.json"]]);
+  const repo = new Map([["ghost", "/ghost"], ["api", "/api"]]);
+  // ghost's manifest is absent; api's manifest exists. Must pick ghost's repo folder, NOT api's manifest.
+  const f = chooseAnchorFile("ghost", man, repo, "api", (p) => p === "/api/selran-app.json" || p === "/ghost");
+  assert.strictEqual(f, "/ghost");
+});
+
+test("chooseAnchorFile: unknown owner falls back to the first app's manifest", () => {
+  const man = new Map([["api", "/api/selran-app.json"]]);
+  const repo = new Map([["api", "/api"]]);
+  const f = chooseAnchorFile(undefined, man, repo, "api", (p) => p === "/api/selran-app.json");
+  assert.strictEqual(f, "/api/selran-app.json");
+});
+
+test("summarizeAuditStatus: tolerates the nested findings.open / findings.list shape", () => {
+  const s = summarizeAuditStatus({ findings: { open: { critical: 1, high: 2 }, list: [{}, {}, {}] } });
+  assert.strictEqual(s.openCritical, 1);
+  assert.strictEqual(s.openHigh, 2);
+  assert.strictEqual(s.openTotal, 3);
+  assert.strictEqual(s.hasFindingsList, true);
+  assert.strictEqual(s.listCount, 3);
+});
+
+test("summarizeAuditStatus: tolerates a top-level findings array as the list", () => {
+  const s = summarizeAuditStatus({ findings: [{}, {}] });
+  assert.strictEqual(s.hasFindingsList, true);
+  assert.strictEqual(s.listCount, 2);
+});
+
+test("auditCompletionMessage: PARTIAL under-render (open 3, rendered 1) is flagged", () => {
+  const s = summarizeAuditStatus({ open: { high: 3 }, findings_list: [{}, {}, {}] });
+  const m = auditCompletionMessage("repo", 1, s);
+  assert.strictEqual(m.mismatch, true);
+  assert.match(m.text, /incomplete/);
+});
+
+test("auditCompletionMessage: rendered >= open total is clean", () => {
+  const s = summarizeAuditStatus({ open: { high: 2 }, findings_list: [{}, {}] });
+  assert.strictEqual(auditCompletionMessage("repo", 3, s).mismatch, false);
+});

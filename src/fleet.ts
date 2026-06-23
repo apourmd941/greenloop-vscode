@@ -20,7 +20,12 @@ function resolveRoot(): string | undefined {
 function run(py: string, script: string, args: string[], cwd: string): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
     const child = cp.execFile(py, [script, ...args], { cwd, maxBuffer: 64 * 1024 * 1024 }, (err, stdout, stderr) => {
-      resolve({ code: (err as cp.ExecException & { code?: number })?.code ?? 0, stdout: stdout || "", stderr: stderr || "" });
+      const e = err as (cp.ExecException & { code?: number; signal?: string }) | null;
+      // A process killed by a signal reports code=null/undefined; map that (and any
+      // error with no numeric code) to a non-zero code so the stale-report guard in
+      // runStaticCheck is not defeated by a crash being read as exit 0.
+      const code = e ? (typeof e.code === "number" ? e.code : (e.signal ? 137 : 1)) : 0;
+      resolve({ code, stdout: stdout || "", stderr: stderr || "" });
     });
     child.on("error", () => resolve({ code: -1, stdout: "", stderr: "spawn failed (is python3 installed / greenloop.pythonPath correct?)" }));
   });
@@ -76,7 +81,14 @@ export async function runStaticCheck(ctx: vscode.ExtensionContext): Promise<{ st
     output().show(true);
     return undefined;
   }
-  const status: FleetStatus = JSON.parse(fs.readFileSync(statusPath, "utf8"));
+  let status: FleetStatus;
+  try {
+    status = JSON.parse(fs.readFileSync(statusPath, "utf8"));
+  } catch (e) {
+    vscode.window.showErrorMessage(`Greenloop: fleet-status.json is corrupt or unreadable (${(e as Error).message}).`);
+    output().show(true);
+    return undefined;
+  }
   return { status, outDir };
 }
 
@@ -95,7 +107,13 @@ export function publishStaticDiagnostics(dc: vscode.DiagnosticCollection, status
   const byFile = new Map<string, vscode.Diagnostic[]>();
   let count = 0;
   if (fs.existsSync(contractsPath)) {
-    const doc = JSON.parse(fs.readFileSync(contractsPath, "utf8")) as { findings?: CrossAppFinding[] };
+    let doc: { findings?: CrossAppFinding[] };
+    try {
+      doc = JSON.parse(fs.readFileSync(contractsPath, "utf8"));
+    } catch (e) {
+      output().appendLine(`Greenloop: fleet-contracts.json unreadable (${(e as Error).message}) — no cross-app findings shown.`);
+      return count;
+    }
     for (const f of doc.findings || []) {
       const ownerId = f.owner_repo || f.affected?.[0] || f.subject?.from || f.subject?.component;
       // Anchor to the owner's manifest if it exists; for manifest-missing/dangling findings
@@ -119,13 +137,30 @@ export function publishStaticDiagnostics(dc: vscode.DiagnosticCollection, status
 
 /** Convert a per-repo status.json to SARIF and surface as file:line diagnostics. */
 export async function publishAuditDiagnostics(ctx: vscode.ExtensionContext, dc: vscode.DiagnosticCollection, repoPath: string): Promise<number> {
+  dc.clear();  // drop the previous run's diagnostics so repeated audits don't accumulate stale Problems
   const py = vscode.workspace.getConfiguration("greenloop").get<string>("pythonPath") || "python3";
   const statusJson = path.join(repoPath, ".audit", "status.json");
   if (!fs.existsSync(statusJson)) return 0;
-  const sarifPath = path.join(os.tmpdir(), `greenloop-${Date.now()}.sarif`);
-  await run(py, path.join(pyDir(ctx), "greenloop-sarif.py"), ["--status", statusJson, "--out", sarifPath], repoPath);
-  if (!fs.existsSync(sarifPath)) return 0;
-  const sarif = JSON.parse(fs.readFileSync(sarifPath, "utf8"));
+  // Unpredictable, private temp dir (0700) rather than a guessable os.tmpdir()/greenloop-<ts> path.
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "greenloop-"));
+  const sarifPath = path.join(tmpDir, "audit.sarif");
+  const sres = await run(py, path.join(pyDir(ctx), "greenloop-sarif.py"), ["--status", statusJson, "--out", sarifPath], repoPath);
+  if (sres.code !== 0) output().appendLine(`Greenloop: SARIF generator exited ${sres.code}: ${sres.stderr.trim()}`);
+  let raw: string | undefined;
+  try {
+    raw = fs.existsSync(sarifPath) ? fs.readFileSync(sarifPath, "utf8") : undefined;
+  } finally {
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch { /* best-effort cleanup */ }
+  }
+  if (!raw) return 0;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let sarif: any;
+  try {
+    sarif = JSON.parse(raw);
+  } catch (e) {
+    output().appendLine(`Greenloop: SARIF output unreadable (${(e as Error).message}).`);
+    return 0;
+  }
   const byFile = new Map<string, vscode.Diagnostic[]>();
   let count = 0;
   for (const run0 of sarif.runs || []) {

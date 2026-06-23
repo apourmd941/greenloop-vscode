@@ -1,9 +1,14 @@
 src/**
+test/**
+python/tests/**
 node_modules/**
 .github/**
+.vscode/**
 tsconfig.json
 sync-python.sh
 .gitignore
 .vscodeignore
 **/*.map
 **/*.vsix
+**/__pycache__/**
+**/*.pyc

@@ -57,7 +57,8 @@
   "scripts": {
     "vscode:prepublish": "./sync-python.sh && npm run compile",
     "compile": "tsc -p ./",
-    "watch": "tsc -watch -p ./"
+    "watch": "tsc -watch -p ./",
+    "test": "npm run compile && node --test test/*.test.js && python3 -m unittest discover -s python/tests -p 'test_*.py'"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",

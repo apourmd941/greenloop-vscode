@@ -47,16 +47,31 @@ RESERVED_PORT_LO, RESERVED_PORT_HI = 16000, 16999     # codex range — never a 
 ORCH_PORT = 15454                                      # canonical orchestrator port
 
 
-def _routes_of(app: dict) -> set[str] | None:
-    """Producer's exposed route paths, or None if it declares none (→ unverifiable)."""
+def _split_route(s: str) -> tuple[str | None, str]:
+    """'GET /v1/x' → ('GET', '/v1/x'); '/v1/x' → (None, '/v1/x'). A bare path has
+    no method constraint (matches any verb), preserving method-less declarations."""
+    parts = str(s).split()
+    if len(parts) >= 2:
+        return parts[0].upper(), parts[-1]
+    return None, (parts[-1] if parts else "")
+
+
+def _routes_of(app: dict) -> set[tuple[str | None, str]] | None:
+    """Producer's exposed routes as (method, path) tuples (method None = any),
+    or None if it declares none (→ unverifiable)."""
     routes = (app.get("provides") or {}).get("routes") or []
-    out: set[str] = set()
+    out: set[tuple[str | None, str]] = set()
     for r in routes:
         if isinstance(r, str):
-            out.add(r.split()[-1])               # "GET /v1/x" → "/v1/x"
+            out.add(_split_route(r))             # "GET /v1/x" → ("GET", "/v1/x")
         elif isinstance(r, dict) and r.get("path"):
-            out.add(str(r["path"]))
+            m = r.get("method")
+            out.add((str(m).upper() if m else None, str(r["path"])))
     return out or None
+
+
+def _paths_compatible(a: str, b: str) -> bool:
+    return a == b or a.startswith(b.rstrip("/") + "/") or b.startswith(a.rstrip("/") + "/")
 
 
 def _events_of(app: dict) -> dict[str, object] | None:
@@ -71,10 +86,17 @@ def _events_of(app: dict) -> dict[str, object] | None:
     return out or None
 
 
-def _surface_matches(surface: str, producer_paths: set[str]) -> bool:
-    path = surface.split()[-1]
-    return any(path == p or path.startswith(p.rstrip("/") + "/") or p.startswith(path.rstrip("/") + "/")
-               for p in producer_paths)
+def _surface_matches(surface: str, producer_routes: set[tuple[str | None, str]]) -> bool:
+    """A consumed surface matches only when the producer exposes a path-compatible
+    route AND the methods are compatible (either side unspecified = wildcard). So
+    a consumer's POST /items does NOT match a producer that only exposes GET /items."""
+    smethod, spath = _split_route(surface)
+    return any(_paths_compatible(spath, ppath) and (smethod is None or pmethod is None or smethod == pmethod)
+               for pmethod, ppath in producer_routes)
+
+
+def _fmt_routes(routes: set[tuple[str | None, str]]) -> list[str]:
+    return sorted(f"{m or 'ANY'} {p}" for m, p in routes)
 
 
 def _ports_of(app: dict) -> set[int]:
@@ -148,9 +170,9 @@ def check(apps: list[dict]) -> list[dict]:
                     severity="high", kind="contract-drift", frm=frm, to=to,
                     owner_repo=to, affected=[frm, to],
                     title=f"{frm} calls {to} '{surf}', which {to} does not expose",
-                    detail=f"Consumer '{frm}' depends on a surface the producer '{to}' does not "
-                           f"declare (exposed: {sorted(ppaths)}). Producer drift or a stale "
-                           f"consumer — fix as a coordinated change-set."))
+                    detail=f"Consumer '{frm}' depends on a surface (path+method) the producer '{to}' "
+                           f"does not declare (exposed: {_fmt_routes(ppaths)}). Producer drift or a "
+                           f"stale consumer — fix as a coordinated change-set."))
 
         # event mismatch
         if e["kind"] == "event" or (surf and str(surf).startswith("event:")):
@@ -168,12 +190,23 @@ def check(apps: list[dict]) -> list[dict]:
                     title=f"{frm} subscribes to topic '{topic}' that {to} does not publish",
                     detail=f"Publisher '{to}' emits {sorted(pevents)}; subscriber '{frm}' expects "
                            f"'{topic}'. Topic renamed/removed or subscriber stale."))
-            elif e.get("range") and pevents.get(topic) is not None:
-                if fm.version_satisfies(pevents[topic], e["range"]) is False:
+            elif e.get("range"):
+                pev = pevents.get(topic)
+                if pev is None:
+                    # subscriber pins an event-schema range but publisher declares the topic
+                    # with NO version → unverifiable; must be surfaced, never silently passed
+                    findings.append(fm.edge_finding(
+                        severity="low", kind="event-version-unverifiable", frm=frm, to=to, owner_repo=to,
+                        title=f"Cannot verify {frm}→{to} event '{topic}' version "
+                              f"(subscriber wants {e['range']}, publisher declares no version)",
+                        detail="The subscriber requires a specific event-schema version but the publisher "
+                               "publishes the topic without one, so the seam can't be checked. Declare "
+                               "provides.events[].version on the publisher."))
+                elif fm.version_satisfies(pev, e["range"]) is False:
                     findings.append(fm.edge_finding(
                         severity="high", kind="event-schema", frm=frm, to=to,
                         owner_repo=to, affected=[frm, to],
-                        title=f"{frm} expects {to} topic '{topic}' {e['range']}, gets {pevents[topic]}",
+                        title=f"{frm} expects {to} topic '{topic}' {e['range']}, gets {pev}",
                         detail="Event schema version incompatible between publisher and subscriber."))
 
         # wiring: consumer's target endpoint/port vs producer's binding

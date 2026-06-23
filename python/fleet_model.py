@@ -306,41 +306,45 @@ def toposort(apps: list[dict]) -> tuple[list[str], list[list[str]]]:
 
 
 def _find_cycles(deps: dict[str, set[str]], remaining: list[str]) -> list[list[str]]:
+    """Report dependency cycles among `remaining` (the ids no stable topo order
+    could place). Iterative DFS: a cycle is recorded whenever a neighbour is
+    already on the current path (a back-edge), and each node is expanded at most
+    once (a `finished` set), so the walk TERMINATES even on dense/mutual cycles.
+
+    Returned cycles are de-duplicated by member-set; each is `[n0, …, nk, n0]`
+    (closing node repeated) for readable "a → b → a" rendering by callers."""
     rem = set(remaining)
-    seen: set[str] = set()
+    finished: set[str] = set()
     cycles: list[list[str]] = []
-    for start in remaining:
-        if start in seen:
-            continue
-        stack = [start]
-        on = {start}
-        path = [start]
-        while stack:
-            cur = stack[-1]
-            nxt = next((d for d in sorted(deps[cur] & rem) if d not in on), None)
-            if nxt is None:
-                stack.pop()
-                on.discard(cur)
-                path.pop()
-                seen.add(cur)
-            elif nxt in path:
-                cycles.append(path[path.index(nxt):] + [nxt])
-                stack.pop()
-                on.discard(cur)
-                path.pop()
-            else:
-                stack.append(nxt)
-                on.add(nxt)
-                path.append(nxt)
-    # de-dup cyclic sets
-    uniq: list[list[str]] = []
     sigs: set[frozenset] = set()
-    for c in cycles:
-        s = frozenset(c)
-        if s not in sigs:
-            sigs.add(s)
-            uniq.append(c)
-    return uniq
+    for root in remaining:
+        if root in finished:
+            continue
+        stack = [(root, iter(sorted(deps.get(root, set()) & rem)))]
+        path = [root]
+        on_path = {root}
+        while stack:
+            node, neighbours = stack[-1]
+            pushed = False
+            for nxt in neighbours:
+                if nxt in on_path:                       # back-edge → cycle
+                    cyc = path[path.index(nxt):] + [nxt]
+                    sig = frozenset(cyc)
+                    if sig not in sigs:
+                        sigs.add(sig)
+                        cycles.append(cyc)
+                elif nxt not in finished:                # descend (each node once)
+                    stack.append((nxt, iter(sorted(deps.get(nxt, set()) & rem))))
+                    path.append(nxt)
+                    on_path.add(nxt)
+                    pushed = True
+                    break
+            if not pushed:                               # exhausted → backtrack
+                finished.add(node)
+                on_path.discard(node)
+                path.pop()
+                stack.pop()
+    return cycles
 
 
 def dependency_closure(apps: list[dict], root_id: str) -> set[str]:
